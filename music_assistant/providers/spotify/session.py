@@ -58,7 +58,7 @@ class SpotifySession:
     Spotify rate limits per client id, so each session has a throttler of its own.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         mass: MusicAssistant,
         logger: logging.Logger,

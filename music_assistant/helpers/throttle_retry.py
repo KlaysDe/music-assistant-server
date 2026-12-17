@@ -412,13 +412,13 @@ class _Throttleable(Protocol):
     def throttler(self) -> ThrottlerManager: ...
 
 
-def throttle_with_retries[ProviderT: _Throttleable, **P, R](
+def throttle_with_retries[ProviderT: _Throttleable, **P, R](  # noqa: PLR0915
     func: Callable[Concatenate[ProviderT, P], Awaitable[R]],
 ) -> Callable[Concatenate[ProviderT, P], Coroutine[Any, Any, R]]:
     """Call async function using the throttler with retries."""
 
     @functools.wraps(func)
-    async def wrapper(self: ProviderT, /, *args: P.args, **kwargs: P.kwargs) -> R:
+    async def wrapper(self: ProviderT, /, *args: P.args, **kwargs: P.kwargs) -> R:  # noqa: PLR0915
         """Call async function using the throttler with retries."""
         throttler = self.throttler
         attempts = (
