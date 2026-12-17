@@ -285,6 +285,26 @@ def is_ancestor(path: Path, ancestor: str, descendant: str) -> bool:
     return result.returncode == 0
 
 
+def stamp_server_version(path: Path, version: str) -> str:
+    """Write the version into the server's pyproject.toml, as upstream's release build does."""
+    pyproject_path = path / "pyproject.toml"
+    pyproject = pyproject_path.read_text(encoding="utf-8")
+    stamped = replace_exactly_once(
+        pyproject, r'^version = "[^"]*"$', f'version = "{version}"', "server project version"
+    )
+    if stamped == pyproject:
+        return run(["git", "rev-parse", "HEAD"], cwd=path)
+    pyproject_path.write_text(stamped, encoding="utf-8", newline="\n")
+    head_date = run(["git", "show", "-s", "--format=%cI", "HEAD"], cwd=path)
+    env = os.environ.copy()
+    # A fixed date keeps the stamped source, and so the snapshot, the same in qualify and publish.
+    env["GIT_AUTHOR_DATE"] = head_date
+    env["GIT_COMMITTER_DATE"] = head_date
+    run(["git", "add", "pyproject.toml"], cwd=path)
+    run(["git", "commit", "--quiet", "--no-gpg-sign", "-m", f"chore(store): version {version}"], cwd=path, env=env)
+    return run(["git", "rev-parse", "HEAD"], cwd=path)
+
+
 def snapshot_runtime_source(path: Path) -> str:
     """Create a deterministic source commit without upstream Actions workflows or history."""
     source_head = run(["git", "rev-parse", "HEAD"], cwd=path)
@@ -324,13 +344,19 @@ def replace_exactly_once(text: str, pattern: str, replacement: str, description:
     return re.sub(pattern, replacement, text, count=1, flags=re.MULTILINE)
 
 
-def bump_patch_version(version: str) -> str:
-    """Increment the patch component of the channel-owned semantic version."""
-    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version)
-    if not match:
-        raise SyncError(f"Unsupported channel version {version!r}")
-    major, minor, patch = (int(part) for part in match.groups())
-    return f"{major}.{minor}.{patch + 1}"
+def next_channel_version(current: str, release_tag: str) -> str:
+    """
+    Return the app version for a publish of a release: the release's own version, and for a
+    further publish of the same release that version with a counter (.1, .2, ...).
+
+    Home Assistant offers an update whenever the version differs, so a counter suffices.
+    """
+    if current == release_tag:
+        return f"{release_tag}.1"
+    prefix = f"{release_tag}."
+    if current.startswith(prefix) and current[len(prefix):].isdigit():
+        return f"{release_tag}.{int(current[len(prefix):]) + 1}"
+    return release_tag
 
 
 def channel_has_pins(channel_root: Path, digest: str, server_sha: str, frontend_sha: str) -> bool:
@@ -352,20 +378,22 @@ def exactly_one(pattern: str, text: str, description: str) -> str:
     return matches[0].group(1)
 
 
-def update_channel_files(channel_root: Path, digest: str, server_sha: str, frontend_sha: str) -> bool:
+def update_channel_files(
+    channel_root: Path, release_tag: str, digest: str, server_sha: str, frontend_sha: str
+) -> bool:
     """Atomically update only the add-on's version and pinned source/runtime lines."""
     config_path = channel_root / "music_assistant" / "config.yaml"
     dockerfile_path = channel_root / "music_assistant" / "Dockerfile"
     config = config_path.read_text(encoding="utf-8")
     dockerfile = dockerfile_path.read_text(encoding="utf-8")
-    current_version = exactly_one(r'^version:\s*["\']?(\d+\.\d+\.\d+)["\']?\s*$', config, "channel version")
+    current_version = exactly_one(r'^version:\s*["\']?([0-9A-Za-z.]+)["\']?\s*$', config, "channel version")
     if channel_has_pins(channel_root, digest, server_sha, frontend_sha):
         return False
 
-    next_version = bump_patch_version(current_version)
+    next_version = next_channel_version(current_version, release_tag)
     next_config = replace_exactly_once(
         config,
-        r'^version:\s*["\']?\d+\.\d+\.\d+["\']?\s*$',
+        r'^version:\s*["\']?[0-9A-Za-z.]+["\']?\s*$',
         f'version: "{next_version}"',
         "add-on version",
     )
@@ -534,6 +562,8 @@ def resolve_candidate(work_root: Path, release_token: str | None = None) -> Cand
         upstream=SERVER_PATCH_UPSTREAM,
         name="server",
     )
+    # the server reports this version; ".dev" keeps it on the nightly channel
+    stamp_server_version(server_path, f"{release_tag}+custom")
     server_result = snapshot_runtime_source(server_path)
 
     apply_patch_branch(
@@ -606,7 +636,9 @@ def publish_qualified(
         print(f"Already qualified: {candidate.release_tag} ({candidate.digest})")
         return False
 
-    update_channel_files(channel_root, candidate.digest, candidate.server_sha, candidate.frontend_sha)
+    update_channel_files(
+        channel_root, candidate.release_tag, candidate.digest, candidate.server_sha, candidate.frontend_sha
+    )
     run(["git", "add", "--", "music_assistant/config.yaml", "music_assistant/Dockerfile"], cwd=channel_root)
     run(
         [

@@ -138,11 +138,11 @@ class ChannelPinTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def test_pins_bump_only_the_channel_version_and_three_declared_values(self) -> None:
-        updated = sync_channel.update_channel_files(self.root, "sha256:" + "d" * 64, "e" * 40, "f" * 40)
+        updated = sync_channel.update_channel_files(self.root, "2.12.0.dev2026121703", "sha256:" + "d" * 64, "e" * 40, "f" * 40)
         self.assertTrue(updated)
         config = (self.root / "music_assistant" / "config.yaml").read_text(encoding="utf-8")
         dockerfile = (self.root / "music_assistant" / "Dockerfile").read_text(encoding="utf-8")
-        self.assertIn('version: "0.1.1"', config)
+        self.assertIn('version: "2.12.0.dev2026121703"', config)
         self.assertIn("FROM ghcr.io/music-assistant/server:dev@sha256:" + "d" * 64, dockerfile)
         self.assertIn("ENV SERVER_REPO=KlaysDe/music-assistant-server@" + "e" * 40, dockerfile)
         self.assertIn("ENV FRONTEND_REPO=KlaysDe/music-assistant-server@" + "f" * 40, dockerfile)
@@ -150,9 +150,15 @@ class ChannelPinTests(unittest.TestCase):
 
     def test_repeating_identical_pins_is_a_noop(self) -> None:
         digest = "sha256:" + "a" * 64
-        self.assertFalse(sync_channel.update_channel_files(self.root, digest, "b" * 40, "c" * 40))
+        self.assertFalse(sync_channel.update_channel_files(self.root, "2.12.0.dev2026121703", digest, "b" * 40, "c" * 40))
         config = (self.root / "music_assistant" / "config.yaml").read_text(encoding="utf-8")
         self.assertIn('version: "0.1.0"', config)
+
+    def test_a_further_publish_of_the_same_release_counts_up(self) -> None:
+        self.assertEqual(sync_channel.next_channel_version("0.1.7", "2.12.0.dev1"), "2.12.0.dev1")
+        self.assertEqual(sync_channel.next_channel_version("2.12.0.dev1", "2.12.0.dev1"), "2.12.0.dev1.1")
+        self.assertEqual(sync_channel.next_channel_version("2.12.0.dev1.1", "2.12.0.dev1"), "2.12.0.dev1.2")
+        self.assertEqual(sync_channel.next_channel_version("2.12.0.dev1.2", "2.12.0.dev2"), "2.12.0.dev2")
 
     def test_duplicate_dockerfile_pins_fail_closed(self) -> None:
         dockerfile = self.root / "music_assistant" / "Dockerfile"
@@ -162,7 +168,27 @@ class ChannelPinTests(unittest.TestCase):
             encoding="utf-8",
         )
         with self.assertRaises(sync_channel.SyncError):
-            sync_channel.update_channel_files(self.root, "sha256:" + "d" * 64, "e" * 40, "f" * 40)
+            sync_channel.update_channel_files(self.root, "2.12.0.dev2026121703", "sha256:" + "d" * 64, "e" * 40, "f" * 40)
+
+
+class ServerVersionTests(unittest.TestCase):
+    def test_stamps_the_project_version_deterministically(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            run = sync_channel.run
+            run(["git", "init", "--quiet"], cwd=source)
+            run(["git", "config", "user.name", "Test"], cwd=source)
+            run(["git", "config", "user.email", "test@example.test"], cwd=source)
+            (source / "pyproject.toml").write_text(
+                '[project]\nname = "music-assistant"\nversion = "0.0.0"\n', encoding="utf-8"
+            )
+            run(["git", "add", "."], cwd=source)
+            run(["git", "commit", "--quiet", "--no-gpg-sign", "-m", "upstream"], cwd=source)
+            base = run(["git", "rev-parse", "HEAD"], cwd=source)
+            first = sync_channel.stamp_server_version(source, "2.12.0.dev1+custom")
+            self.assertIn('version = "2.12.0.dev1+custom"', run(["git", "show", f"{first}:pyproject.toml"], cwd=source))
+            run(["git", "checkout", "--quiet", "--detach", base], cwd=source)
+            self.assertEqual(sync_channel.stamp_server_version(source, "2.12.0.dev1+custom"), first)
 
 
 class PatchBranchTests(unittest.TestCase):
