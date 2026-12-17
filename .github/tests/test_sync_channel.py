@@ -165,5 +165,94 @@ class ChannelPinTests(unittest.TestCase):
             sync_channel.update_channel_files(self.root, "sha256:" + "d" * 64, "e" * 40, "f" * 40)
 
 
+class PatchBranchTests(unittest.TestCase):
+    """The pinned patch branch is merged into an upstream release that already contains its upstream."""
+
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+        self.fork = self.root / "fork"
+        self.fork.mkdir()
+        self.git(self.fork, "init", "--quiet", "--initial-branch=dev")
+        self.commit(self.fork, "upstream.txt", "1", "upstream 1")
+        self.upstream = self.git(self.fork, "rev-parse", "HEAD")
+        self.git(self.fork, "switch", "--quiet", "-c", "patches")
+        self.commit(self.fork, "patch.txt", "ours", "patch")
+        self.head = self.git(self.fork, "rev-parse", "HEAD")
+        self.git(self.fork, "switch", "--quiet", "dev")
+        self.commit(self.fork, "upstream.txt", "2", "upstream 2")
+        self.git(self.fork, "tag", "release-new")
+        self.git(self.fork, "tag", "release-old", self.upstream)
+        self.env = patch.dict(os.environ, {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": f"url.{self.fork.as_uri()}.insteadOf",
+            "GIT_CONFIG_VALUE_0": f"https://github.com/{sync_channel.SERVER_REPOSITORY}.git",
+        })
+        self.env.start()
+
+    def tearDown(self) -> None:
+        self.env.stop()
+        self.directory.cleanup()
+
+    def git(self, cwd: Path, *args: str) -> str:
+        return sync_channel.run(["git", *args], cwd=cwd)
+
+    def commit(self, cwd: Path, name: str, contents: str, message: str) -> None:
+        for key, value in (("user.name", "Test"), ("user.email", "test@example.test")):
+            self.git(cwd, "config", key, value)
+        (cwd / name).write_text(contents, encoding="utf-8")
+        self.git(cwd, "add", name)
+        self.git(cwd, "commit", "--quiet", "--no-gpg-sign", "-m", message)
+
+    def apply(
+        self, release: str, *, head: str | None = None, upstream: str | None = None
+    ) -> tuple[str, Path]:
+        checkout = self.root / f"checkout-{len(list(self.root.iterdir()))}"
+        base = sync_channel.git_init_source(checkout, sync_channel.SERVER_REPOSITORY, release)
+        return sync_channel.apply_patch_branch(
+            checkout,
+            release,
+            base,
+            ref="refs/heads/patches",
+            head=head or self.head,
+            upstream=upstream or self.upstream,
+            name="server",
+        ), checkout
+
+    def test_merges_the_pinned_head_into_a_newer_release_deterministically(self) -> None:
+        first, checkout = self.apply("release-new")
+        second, _ = self.apply("release-new")
+        self.assertEqual(first, second)
+        self.assertEqual((checkout / "upstream.txt").read_text(encoding="utf-8"), "2")
+        self.assertEqual((checkout / "patch.txt").read_text(encoding="utf-8"), "ours")
+
+    def test_a_moved_patch_branch_stops_qualification(self) -> None:
+        with self.assertRaisesRegex(sync_channel.SyncError, "Patch branch moved"):
+            self.apply("release-new", head="0" * 40)
+
+    def test_a_release_older_than_the_merged_upstream_still_merges(self) -> None:
+        self.git(self.fork, "switch", "--quiet", "patches")
+        self.git(self.fork, "merge", "--quiet", "--no-edit", "--no-gpg-sign", "release-new")
+        head = self.git(self.fork, "rev-parse", "HEAD")
+        upstream = self.git(self.fork, "rev-parse", "release-new")
+        _, checkout = self.apply("release-old", head=head, upstream=upstream)
+        self.assertEqual((checkout / "upstream.txt").read_text(encoding="utf-8"), "2")
+        self.assertEqual((checkout / "patch.txt").read_text(encoding="utf-8"), "ours")
+
+    def test_a_release_from_another_line_stops_qualification(self) -> None:
+        self.git(self.fork, "switch", "--quiet", "--orphan", "other")
+        self.commit(self.fork, "other.txt", "1", "other line")
+        self.git(self.fork, "tag", "release-other")
+        with self.assertRaisesRegex(sync_channel.SyncError, "not on the line"):
+            self.apply("release-other")
+
+    def test_a_conflicting_release_stops_qualification(self) -> None:
+        self.git(self.fork, "switch", "--quiet", "patches")
+        self.commit(self.fork, "upstream.txt", "ours", "patch upstream file")
+        head = self.git(self.fork, "rev-parse", "HEAD")
+        with self.assertRaises(sync_channel.SyncError):
+            self.apply("release-new", head=head)
+
+
 if __name__ == "__main__":
     unittest.main()

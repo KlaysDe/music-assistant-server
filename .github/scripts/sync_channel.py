@@ -23,31 +23,14 @@ SERVER_REPOSITORY = "KlaysDe/music-assistant-server"
 UPSTREAM_SERVER = "music-assistant/server"
 UPSTREAM_FRONTEND = "music-assistant/frontend"
 SERVER_PATCH_REF = "refs/heads/server-patches-20261118"
-SERVER_PATCH_BASE = "fafd747c1560080e6bd10dd449706214e3356e34"
-SERVER_PATCH_HEAD = "77f0011d5426bb4795b6a90b1f961c829a8769b5"
-SERVER_PATCHES = (
-    "fdb70ab6a2ababb075ad2a654444c877e706efee",
-    "b2bb5d2cefe7d974529be3e133e78561d3a99645",
-    "97f6d2607690013c621480991f28b4d64597ab97",
-    "f1e76c1e2a81a133e97fa4e324671dfb8f485ad4",
-    "0011e1c909d306db8c011fb7d57e1291cf976355",
-    "8dc2d935b459a7952c26431b03b928753a58f2c5",
-    "6c32fdc384b1ae65db301339a91cc0707d122729",
-    "7d382df7cc03c97f29ef2c2b354a8e67a31b7a68",
-    "581513fcf90d90bceb8b317fc89098b10e82397c",
-    "ce2c2405d18e6bb1049a64510548bd0f61f5c84d",
-    "a689b77b315cd4455d4464b6b078601a343e49b0",
-    "5113cceba0ce685fab33cbaa29a158e5ebff4619",
-    "f078872605c79ba30e94239636f151f1e16409e2",
-    SERVER_PATCH_HEAD,
-)
+# The custom server branch takes upstream by merging it, so it is pinned by its head and by the
+# newest upstream commit merged into it. Each nightly is merged with the pinned head.
+SERVER_PATCH_HEAD = "1fac24397552f2c51689a05d1a994f5fc13e16cb"
+SERVER_PATCH_UPSTREAM = "e976f274f7ff4d9d776e4827b8d1f07d76735b75"
 FRONTEND_PATCH_REF = "refs/heads/frontend-queue-next-burst"
-FRONTEND_PATCH_BASE = "46cb842678865bdc9dcfa703c13d817e792806ed"
-FRONTEND_PATCH_HEAD = "d092c4d2885a9acdcf34a088c924a85031deda3c"
-FRONTEND_PATCHES = (
-    "033d78bcf1a7e1dd63c3df172f21863e0e9a4424",
-    FRONTEND_PATCH_HEAD,
-)
+# Pinned the same way: the branch head and the upstream frontend release merged into it.
+FRONTEND_PATCH_HEAD = "e0e6f5601bc5cf7fd8bff91e320c0a117a8bdd9e"
+FRONTEND_PATCH_UPSTREAM = "28ffdca4a655fb7151c12b3d341fb343552df57d"
 NIGHTLY_TAG = re.compile(r"^\d+\.\d+\.\d+\.dev\d+$")
 IMAGE_NAMESPACE = "music-assistant/server"
 MANIFEST_ACCEPT = ", ".join(
@@ -254,39 +237,52 @@ def fetch_patch_ref(path: Path, ref: str, local_ref: str) -> str:
     return run(["git", "rev-parse", local_ref], cwd=path)
 
 
-def verify_patch_chain(path: Path, *, head: str, expected_head: str, commits: tuple[str, ...], base: str) -> None:
-    """Require the advertised anchor to contain exactly the expected linear patch series."""
-    if head != expected_head:
-        raise SyncError(f"Patch branch moved: expected {expected_head}, got {head}")
-    for index, commit in enumerate(commits):
-        expected_parent = base if index == 0 else commits[index - 1]
-        parents = run(["git", "show", "-s", "--format=%P", commit], cwd=path).split()
-        if parents != [expected_parent]:
-            raise SyncError(f"Patch anchor {commit} is no longer a linear child of {expected_parent}")
+def merge_patch_head(path: Path, head: str) -> str:
+    """Merge the pinned patch branch into the checked-out upstream release; any conflict aborts."""
+    head_date = run(["git", "show", "-s", "--format=%cI", head], cwd=path)
+    env = os.environ.copy()
+    # A fixed date makes the merge, and so the published snapshot, the same in qualify and publish.
+    env["GIT_AUTHOR_DATE"] = head_date
+    env["GIT_COMMITTER_DATE"] = head_date
+    run(
+        ["git", "merge", "--no-ff", "--no-gpg-sign", "--no-edit", "-m",
+         f"Merge custom patches {head}", head],
+        cwd=path,
+        env=env,
+    )
+    return run(["git", "rev-parse", "HEAD"], cwd=path)
 
 
-def require_ancestor(path: Path, ancestor: str, descendant: str, description: str) -> None:
-    """Ensure the selected upstream release descends from the patch anchor base."""
+def apply_patch_branch(
+    path: Path, release: str, release_commit: str, *, ref: str, head: str, upstream: str, name: str
+) -> str:
+    """Verify the pinned patch branch and merge it into the checked-out upstream release."""
+    patch_head = fetch_patch_ref(path, ref, f"refs/remotes/channel/{name}-patches")
+    if patch_head != head:
+        raise SyncError(f"Patch branch moved: expected {head}, got {patch_head}")
+    # The release and the upstream merged into the branch must lie on one line of history: a
+    # release a little older than that upstream is fine, because the image installs the
+    # branch's own requirements when it starts; a release from another line is not.
+    if not (is_ancestor(path, upstream, release_commit) or is_ancestor(path, release_commit, upstream)):
+        raise SyncError(
+            f"{name.capitalize()} release {release} is not on the line of the upstream merged "
+            f"into the patch branch ({upstream})"
+        )
+    return merge_patch_head(path, head)
+
+
+def is_ancestor(path: Path, ancestor: str, descendant: str) -> bool:
+    """Return whether one commit is an ancestor of, or the same as, another."""
     result = subprocess.run(
-        ["git", "merge-base", ancestor, descendant],
+        ["git", "merge-base", "--is-ancestor", ancestor, descendant],
         cwd=path,
         check=False,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
-    if result.returncode or result.stdout.strip() != ancestor:
-        raise SyncError(f"Selected upstream release is not based on the expected {description}")
-
-
-def cherry_pick_series(path: Path, commits: tuple[str, ...]) -> str:
-    """Apply anchored commits deterministically; any conflict aborts the entire qualification."""
-    for commit in commits:
-        original_date = run(["git", "show", "-s", "--format=%cI", commit], cwd=path)
-        env = os.environ.copy()
-        env["GIT_COMMITTER_DATE"] = original_date
-        run(["git", "cherry-pick", "--no-gpg-sign", "-x", commit], cwd=path, env=env)
-    return run(["git", "rev-parse", "HEAD"], cwd=path)
+    if result.returncode not in (0, 1):
+        raise SyncError(f"Could not compare {ancestor} and {descendant}")
+    return result.returncode == 0
 
 
 def snapshot_runtime_source(path: Path) -> str:
@@ -509,7 +505,7 @@ def push_qualified_update(
 
 
 def resolve_candidate(work_root: Path, release_token: str | None = None) -> Candidate:
-    """Resolve official upstream inputs and deterministically replay the patch anchors."""
+    """Resolve official upstream inputs and deterministically merge the pinned patch branches."""
     release = latest_server_release(release_token)
     release_tag = str(release["tag_name"])
     digest, platform_info = official_dev_image()
@@ -529,32 +525,26 @@ def resolve_candidate(work_root: Path, release_token: str | None = None) -> Cand
     frontend_path = work_root / "frontend"
     frontend_base = git_init_source(frontend_path, UPSTREAM_FRONTEND, frontend_version)
 
-    server_patch_head = fetch_patch_ref(
-        server_path, SERVER_PATCH_REF, "refs/remotes/channel/server-patches"
-    )
-    require_ancestor(server_path, SERVER_PATCH_BASE, server_base, "server patch anchor")
-    verify_patch_chain(
+    apply_patch_branch(
         server_path,
-        head=server_patch_head,
-        expected_head=SERVER_PATCH_HEAD,
-        commits=SERVER_PATCHES,
-        base=SERVER_PATCH_BASE,
+        release_tag,
+        server_base,
+        ref=SERVER_PATCH_REF,
+        head=SERVER_PATCH_HEAD,
+        upstream=SERVER_PATCH_UPSTREAM,
+        name="server",
     )
-    cherry_pick_series(server_path, SERVER_PATCHES)
     server_result = snapshot_runtime_source(server_path)
 
-    frontend_patch_head = fetch_patch_ref(
-        frontend_path, FRONTEND_PATCH_REF, "refs/remotes/channel/frontend-patches"
-    )
-    require_ancestor(frontend_path, FRONTEND_PATCH_BASE, frontend_base, "frontend patch anchor")
-    verify_patch_chain(
+    apply_patch_branch(
         frontend_path,
-        head=frontend_patch_head,
-        expected_head=FRONTEND_PATCH_HEAD,
-        commits=FRONTEND_PATCHES,
-        base=FRONTEND_PATCH_BASE,
+        frontend_version,
+        frontend_base,
+        ref=FRONTEND_PATCH_REF,
+        head=FRONTEND_PATCH_HEAD,
+        upstream=FRONTEND_PATCH_UPSTREAM,
+        name="frontend",
     )
-    cherry_pick_series(frontend_path, FRONTEND_PATCHES)
     frontend_result = snapshot_runtime_source(frontend_path)
 
     return Candidate(
