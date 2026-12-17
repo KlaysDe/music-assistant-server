@@ -72,10 +72,10 @@ describe("NextBtn", () => {
     "continues sending next commands during playback work with source %s",
     async (activeSource) => {
       const wrapper = mountButton({ activeSource });
-      const button = wrapper.get('[role="button"]');
+      const button = wrapper.get("button");
       await button.trigger("click");
       await wrapper.setProps({ playerQueue: workingQueue });
-      expect(button.attributes("aria-disabled")).toBe("false");
+      expect(button.attributes("disabled")).toBeUndefined();
       await button.trigger("click");
       await button.trigger("click");
       expect(api.playerCommandNext).toHaveBeenCalledTimes(3);
@@ -86,8 +86,8 @@ describe("NextBtn", () => {
   it("keeps chapter seeking disabled during playback work", async () => {
     chapter.next = { position: 2, name: "Chapter 2", start: 60, end: 120 };
     const wrapper = mountButton({ queue: workingQueue });
-    const button = wrapper.get('[role="button"]');
-    expect(button.attributes("aria-disabled")).toBe("true");
+    const button = wrapper.get("button");
+    expect(button.attributes("disabled")).toBeDefined();
     await button.trigger("click");
     expect(api.playerCommandSeek).not.toHaveBeenCalled();
   });
@@ -97,8 +97,8 @@ describe("NextBtn", () => {
       queue: workingQueue,
       activeSource: "spotify://audio_source/main",
     });
-    const button = wrapper.get('[role="button"]');
-    expect(button.attributes("aria-disabled")).toBe("true");
+    const button = wrapper.get("button");
+    expect(button.attributes("disabled")).toBeDefined();
     await button.trigger("click");
     expect(api.playerCommandNext).not.toHaveBeenCalled();
   });
@@ -108,8 +108,8 @@ describe("NextBtn", () => {
       media_item: audioSource({ can_next_previous: true }),
     });
     const wrapper = mountButton({ queue: workingQueue });
-    const button = wrapper.get('[role="button"]');
-    expect(button.attributes("aria-disabled")).toBe("true");
+    const button = wrapper.get("button");
+    expect(button.attributes("disabled")).toBeDefined();
     await button.trigger("click");
     expect(api.playerCommandNext).not.toHaveBeenCalled();
   });
