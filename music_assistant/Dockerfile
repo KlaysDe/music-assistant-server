@@ -1,3 +1,3 @@
-FROM ghcr.io/music-assistant/server:dev@sha256:2bb31b134e83560d166e346eedd64d9ee1c7d00d3d21d01c7180f930663757eb
-ENV SERVER_REPO=KlaysDe/music-assistant-server@78129c02d3a41764474e8a4a96f392bb57415ffa
-ENV FRONTEND_REPO=KlaysDe/music-assistant-server@dcdd3a3c2ae252a8cbe52d86865c644897f1f4a2
+FROM ghcr.io/music-assistant/server:dev@sha256:b5b2f78b2182efe512f260e61c6227c361d4d49be9f9d7e8159f2c8eb5f1d227
+ENV SERVER_REPO=KlaysDe/music-assistant-server@bcbdd4b595642a309100aa6d219f98209ad01c8d
+ENV FRONTEND_REPO=KlaysDe/music-assistant-server@de4973ebe2d9f60af725a0fc55c7002df3b77997
