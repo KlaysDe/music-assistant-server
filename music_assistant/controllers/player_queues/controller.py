@@ -3362,7 +3362,9 @@ class PlayerQueuesController(
         queue.resume_pos = 0
 
     def _reset_next_burst(self, queue_id: str) -> None:
-        if (queue_data := self._queue_data.get(queue_id)) is not None:
+        # A controller without queue records (one built without __init__) has no burst to reset.
+        queue_datas: dict[str, PlayerQueueData] = getattr(self, "_queue_data", {})
+        if (queue_data := queue_datas.get(queue_id)) is not None:
             queue_data.last_next_press = None
             queue_data.next_press_burst = False
 
