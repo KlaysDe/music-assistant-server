@@ -1,0 +1,10 @@
+{
+  "common.config_categories.advanced": "Advanced settings",
+  "common.config_categories.announcements": "Announcements configuration",
+  "common.config_categories.builtin_playlists": "Builtin Playlist Settings",
+  "common.config_categories.generic": "Generic settings",
+  "common.config_categories.protocol_generic": "Generic settings",
+  "common.config_entries.announce_volume.description": "The perceptual, relative or absolute volume level, used with the strategy for announcements.",
+  "common.config_entries.icon.description": "Material design icon for this player. \n\nSee https:\/\/pictogrammers.com\/library\/mdi\/.",
+  "common.config_entries.volume_normalization_target.description": "Adjust average (perceived) loudness to this target level, default is -14 LUFS \n\n **WARNING:** Setting the level too high may result in clipping!"
+}

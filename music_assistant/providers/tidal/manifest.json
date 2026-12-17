@@ -1,0 +1,12 @@
+{
+  "type": "music",
+  "domain": "tidal",
+  "stage": "stable",
+  "name": "Tidal",
+  "description": "Stream music, playlists, and exclusives in lossless FLAC quality.",
+  "codeowners": ["@jozefKruszynski"],
+  "provides": ["artist", "album", "track", "playlist"],
+  "requirements": [],
+  "documentation": "https://music-assistant.io/music-providers/tidal/",
+  "multi_instance": true
+}
