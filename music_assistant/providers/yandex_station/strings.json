@@ -1,0 +1,84 @@
+{
+  "config_entries": {
+    "remember_session": {
+      "label": "[%key:common::config_entries::remember_session::label%]",
+      "description": "[%key:common::config_entries::remember_session::description%]"
+    },
+    "intercept_feature_enabled": {
+      "label": "Experimental: Enable intercept feature",
+      "description": "Lets a Station play the music it starts itself, such as when you ask Alice, on another Music Assistant player instead. Turn this on, then choose the player in the settings of each Station. Yandex Music must be set up as well."
+    },
+    "alice_text_commands": {
+      "label": "Allow text requests to Alice through the API",
+      "description": "Enables the yandex_station/command API command, which hands any text to Alice as if it had been spoken on a Station. Alice can then control everything linked to the Yandex account, such as smart home devices, so only turn this on if every Music Assistant user and integration with player control may do that. Changes apply after the provider reloads."
+    },
+    "method": {
+      "label": "Login method",
+      "description": "Sign in with a short device code, by scanning a QR code with the Yandex app, or by pasting browser cookies.",
+      "options": {
+        "device": "Device code",
+        "qr": "QR code",
+        "cookies": "Browser cookies"
+      }
+    },
+    "cookies": {
+      "label": "Browser Cookies"
+    },
+    "voice_control": {
+      "label": "Experimental: Voice control integration",
+      "description": "Auto-resume MA queue after voice commands like 'Алиса, стоп' or 'Алиса, дальше'. Experimental — may cause unexpected behavior."
+    },
+    "intercept_enabled": {
+      "label": "Experimental: Intercept native Station playback",
+      "description": "When this Station starts playing music itself, such as when you ask Alice, mute the Station and play the same tracks on the player chosen below. Needs the intercept feature turned on in the provider settings, and Yandex Music set up as well."
+    },
+    "intercept_target_player_id": {
+      "label": "Intercept target player",
+      "description": "The player that plays the music instead of this Station. Pausing and seeking on the Station also apply to it, if it supports that."
+    },
+    "intercept_mirror_volume": {
+      "label": "Copy the Station volume to the intercept target",
+      "description": "Copy volume changes on the Station (its buttons, the Yandex app or 'Алиса, громче') to the intercept target player. With this off, you set the volume of the target player in Music Assistant. Either way, the Station is muted during the intercept and gets its volume back afterwards."
+    },
+    "ym_instance": {
+      "label": "Yandex account source",
+      "description": "Borrow the Yandex account of a configured Yandex Music provider (single login, one token family) or use this provider's own credentials. When borrowing, authentication is managed in the linked Yandex Music provider.",
+      "options": {
+        "__own__": "Use own credentials (default)"
+      }
+    }
+  },
+  "setup_flow": {
+    "user": {
+      "title": "Yandex account source",
+      "description": "Borrow the account of a linked Yandex Music provider, or use this provider's own credentials."
+    },
+    "method": {
+      "title": "Log in to Yandex",
+      "description": "Choose a login method and whether to keep the session so tokens refresh automatically."
+    },
+    "cookies": {
+      "title": "Paste browser cookies",
+      "description": "Open passport.yandex.ru/profile, copy the cookies with a \"Copy Cookies\" extension and paste them here. JSON arrays and raw cookie strings are supported."
+    },
+    "scan_qr": {
+      "title": "Scan to sign in",
+      "description": "Scan the QR code with the Yandex app and confirm the login. A fresh code is shown automatically if it expires.",
+      "progress_text": "Waiting for you to scan and confirm in the Yandex app..."
+    },
+    "device_login": {
+      "title": "Enter the code",
+      "description": "Open the verification URL and enter the code shown. A fresh code is shown automatically if it expires.",
+      "progress_text": "Waiting for you to confirm the code in the Yandex app..."
+    },
+    "abort": {
+      "login_denied": "The login request was denied in the Yandex app."
+    }
+  },
+  "errors": {
+    "no_music_token": "Login succeeded but Yandex returned no music token. Please try again."
+  },
+  "manifest": {
+    "description": "Play music on Yandex Station smart speakers via local Glagol protocol."
+  }
+}

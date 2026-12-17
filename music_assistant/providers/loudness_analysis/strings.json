@@ -1,0 +1,11 @@
+{
+  "config_entries": {
+    "write_replaygain_tags": {
+      "label": "Write ReplayGain tags to your music files",
+      "description": "When Music Assistant measures the loudness of a track, also save the matching ReplayGain track gain in the music file, for other apps that use it to level the volume. Only works for files Music Assistant may change; other files are skipped."
+    }
+  },
+  "manifest": {
+    "description": "EBU R128 integrated loudness measurement used for volume normalization."
+  }
+}

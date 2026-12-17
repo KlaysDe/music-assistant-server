@@ -1,0 +1,38 @@
+{
+  "config_entries": {
+    "cli_telnet_port": {
+      "label": "Classic Squeezebox CLI Port",
+      "description": "Some players use this port to get extra information, such as track details, from Music Assistant. The default is 9090. Set it to 0 to turn this off if none of your players need it."
+    },
+    "cli_json_port": {
+      "label": "JSON-RPC CLI/API Port",
+      "description": "Some players use this port to get extra information, such as cover art and track details, from Music Assistant. The default is 9000. Set it to 0 to turn this off if none of your players need it."
+    },
+    "discovery": {
+      "label": "Enable Discovery server",
+      "description": "Broadcast discovery packets for slimproto clients to automatically discover and connect to this server. \n\nYou may want to disable this feature if you are running multiple slimproto servers on your network and/or you don't want clients to auto connect to this server."
+    },
+    "port": {
+      "label": "Slimproto port",
+      "description": "The TCP/UDP port to run the slimproto sockets server. The default is 3483 and using a different port is not supported by hardware squeezebox players. Only adjust this port if you want to use other slimproto based servers side by side with (squeezelite) software players."
+    },
+    "display": {
+      "label": "Enable display support",
+      "description": "Enable/disable native display support on squeezebox or squeezelite32 hardware."
+    },
+    "visualization": {
+      "label": "Visualization type",
+      "description": "The type of visualization to show on the display during playback if the device supports this."
+    },
+    "preset": {
+      "label": "Preset {0}",
+      "description": "Assign a playable item to the player's preset. Only supported on real squeezebox hardware or jive(lite) based emulators."
+    },
+    "troubleshoot_out_of_sync": {
+      "label": "Shift when this player plays, in milliseconds. A positive value makes it play earlier, a negative value later. A player connected to a TV, AV receiver or amplifier usually plays behind the rest: set the delay of that device, such as 100, and adjust it until the player plays in sync."
+    }
+  },
+  "manifest": {
+    "description": "Stream music to Squeezelite players such as piCorePlayer and some legacy Squeezebox players, as known from Lyrion (Logitech Media Server)."
+  }
+}

@@ -1,0 +1,34 @@
+# Discovery Controller Architecture
+
+This core controller owns network discovery in Music Assistant:
+
+- the shared `AsyncZeroconf` instance and interface selection used by discovery consumers; the
+  instance lives for the whole server run (an interface change applies on restart), so consumers
+  may hold on to it
+- mDNS/Zeroconf browsing for provider-declared `mdns_discovery` subscriptions
+- SSDP/UPnP search cycles for provider-declared `upnp_discovery` subscriptions
+- Music Assistant server advertisement on `_mass._tcp.local.`, on host name
+  `musicassistant.local.` unless another host already answers for it, otherwise (and always on
+  dev builds) on a per-server `musicassistant-<server id prefix>.local.`
+
+## Responsibilities
+
+- Build a single shared Zeroconf browser from all provider manifests.
+- Periodically run SSDP discovery for active providers and fan out results through provider callbacks.
+- Replay cached mDNS results when a provider loads so providers do not need to wait for the next announcement. A service not heard in the last 30 seconds is asked on the network first and only replayed when its device answers, because a device that stops a service without a goodbye stays in the cache until its TTL runs out.
+- Ask a device at its own address whether it still offers an mDNS service (`async_confirm_mdns_service()`), for a provider that wants to know before it drops a device whose record ran out. The answer goes into the cache, so the browser reports a service it had removed as added again. The device answers a question from a port of our own with a TTL of 10 s, but zeroconf keeps the pointer record the browser follows for at least 1125 s.
+- Register and unregister the Music Assistant server's own Zeroconf service.
+
+## Provider Integration
+
+Providers opt into discovery in `manifest.json`:
+
+- `mdns_discovery`: list of Zeroconf service types
+- `upnp_discovery`: list of SSDP search targets
+
+Providers then implement the matching callbacks in their provider class:
+
+- `on_mdns_service_state_change(...)`
+- `on_upnp_service_discovered(...)`
+
+Player providers can still keep `discover_players()` for provider-specific discovery paths that are not covered by shared network discovery, such as manual IP configuration or controller-side refresh logic.

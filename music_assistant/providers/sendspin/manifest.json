@@ -1,0 +1,14 @@
+{
+  "type": "player",
+  "domain": "sendspin",
+  "stage": "beta",
+  "name": "Sendspin",
+  "description": "Sendspin is an audio playback, control and synchronization protocol developed by the Open Home Foundation and is the native playback protocol built into Music Assistant, used for playback to supported clients like the Music Assistant Web interface, supported (mobile) clients and supported hardware",
+  "documentation": "https://music-assistant.io/player-support/sendspin/",
+  "codeowners": ["@music-assistant"],
+  "credits": ["[Sendspin](https://sendspin-audio.com)"],
+  "provides": ["audio_source"],
+  "requirements": ["aiosendspin[server]==14.0.0", "av==19.0.2", "soxr==1.1.0"],
+  "builtin": true,
+  "allow_disable": false
+}

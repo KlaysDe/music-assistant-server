@@ -1,0 +1,81 @@
+{
+  "config_entries": {
+    "enable_clap_index": {
+      "label": "Enable Character index",
+      "description": "Also match tracks on their overall feel, using the sound analysis that is already stored, so nothing extra is downloaded. This makes Character available for Similar Tracks and the discover row."
+    },
+    "enable_text_search": {
+      "label": "Enable free-text search",
+      "description": "Find tracks by describing them in your own words, such as 'upbeat disco', in the Music Assistant search. The first search starts a download of about 500 MB and finds nothing yet; search again once the download is done. This also turns on the Character index."
+    },
+    "similar_tracks_engine": {
+      "label": "Similar Tracks engine",
+      "description": "Which index powers library-wide Similar Tracks. Traits matches on measured sound traits (tempo, energy, loudness, key); Character matches on overall feel — how a listener would describe the sound.",
+      "options": {
+        "18dim": "Traits (default)",
+        "clap": "Character"
+      }
+    },
+    "similar_tracks_preset": {
+      "label": "Similar Tracks preset",
+      "description": "Which traits count most when finding similar tracks. Balanced mixes all traits, Vibe favors mood and timbre, Party favors rhythm, Genre + Era stays close to the genre and decade of the track, and Discover lets in more tracks from other genres and decades.",
+      "options": {
+        "balanced": "Balanced",
+        "vibe": "Vibe (mood + timbre)",
+        "party": "Party (rhythm-heavy)",
+        "genre_era": "Genre + Era (stay close)",
+        "discover": "Discover (novelty-leaning)"
+      }
+    },
+    "similar_tracks_diversity": {
+      "label": "Similar Tracks diversity",
+      "description": "From 0 to 10. At 0 you get the closest matches to the track; higher values add variety, with results that differ more from each other but can be less similar."
+    },
+    "enable_discover_row": {
+      "label": "Show 'Inspired by recently played' on the Discover page",
+      "description": "Add a row to the Discover page with tracks similar to the ones you played recently. Turn this off to hide the row and keep the rest of the plugin."
+    },
+    "discover_engine": {
+      "label": "Discover row engine",
+      "description": "Which index picks the tracks for the row. Traits matches on measured sound traits, Character on overall feel. Character needs the Character index or free-text search turned on; without it, the row uses Traits.",
+      "options": {
+        "18dim": "Traits (default)",
+        "clap": "Character"
+      }
+    },
+    "discover_preset": {
+      "label": "Discover row preset",
+      "description": "Which traits count most when picking tracks for the row. Discover lets in more tracks from other genres and decades, Balanced mixes all traits, Vibe favors mood and timbre, Party favors rhythm, and Genre + Era stays close to the genre and decade of your recent tracks.",
+      "options": {
+        "discover": "Discover (novelty-leaning)",
+        "balanced": "Balanced",
+        "vibe": "Vibe (mood + timbre)",
+        "party": "Party (rhythm-heavy)",
+        "genre_era": "Genre + Era (stay close)"
+      }
+    },
+    "discover_diversity": {
+      "label": "Discover row diversity",
+      "description": "From 0 to 10. At 0 you get the closest matches to your recent tracks; higher values add variety, with results that differ more from each other but can be less similar."
+    },
+    "rebuild_18dim_index": {
+      "label": "Rebuild Traits index",
+      "description": "Build the Traits index again from all analyzed tracks. This runs in the background; refresh the page to see the new counts.",
+      "action_label": "Rebuild Traits index"
+    },
+    "rebuild_clap_index": {
+      "label": "Rebuild Character index",
+      "description": "Add analyzed tracks that are missing from the Character index. This runs in the background; refresh the page to see the new counts.",
+      "action_label": "Rebuild Character index"
+    }
+  },
+  "config_categories": {
+    "similarity_search": "Similarity search"
+  },
+  "manifest": {
+    "description": "Powers library-wide Similar Tracks, radio mode, and a discover-page row using local audio signatures. Requires both sonic_analysis (perceptual scalars + CLAP embedding) and smart_fades (BPM + musical key) — vector assembly skips tracks missing either signal."
+  },
+  "errors": {
+    "clap_index_unavailable": "The Character index is not available; check the provider logs and reload the provider before rebuilding."
+  }
+}

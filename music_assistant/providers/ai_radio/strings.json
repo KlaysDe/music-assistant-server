@@ -1,0 +1,51 @@
+{
+  "config_entries": {
+    "timezone": {
+      "label": "Timezone",
+      "description": "IANA timezone (e.g. Europe/Amsterdam) used to resolve the current time for stations."
+    },
+    "weather_city": {
+      "label": "Weather City",
+      "description": "City used to look up the weather forecast for stations that reference it."
+    },
+    "weather_country": {
+      "label": "Weather Country",
+      "description": "Country used to look up the weather forecast for stations that reference it."
+    },
+    "weather_provider": {
+      "label": "Weather Provider",
+      "description": "Service used to fetch the weather forecast for stations that reference it.",
+      "options": {
+        "open_meteo": "Open-Meteo",
+        "disabled": "Disabled"
+      }
+    },
+    "weather_timeout_seconds": {
+      "label": "Weather Request Timeout",
+      "description": "How long to wait for the weather provider to respond, in seconds, before giving up."
+    },
+    "tts_loudness_boost": {
+      "label": "Spoken Clip Loudness Boost",
+      "description": "How many decibels louder than the music the spoken clips play. Set it to 0 to play them at the same level as the music. Only applies while volume normalization is on."
+    }
+  },
+  "setup_flow": {
+    "user": {
+      "title": "Set up AI Radio",
+      "description": "Pick the AI engine that writes the moderator sections and the text-to-speech engine that voices them. Optionally set a weather location for stations that mention the weather."
+    },
+    "abort": {
+      "no_ai_engine": "AI Radio needs an AI engine. Set up a plugin that provides AI first, for example the Home Assistant plugin with an AI task entity.",
+      "no_tts_engine": "AI Radio needs a text-to-speech engine. Set up a plugin that provides text-to-speech first, for example the Home Assistant plugin with a TTS entity."
+    }
+  },
+  "errors": {
+    "ai_radio_no_ai_engine": "AI Radio cannot start because no AI engine is available. Set up a plugin that provides AI, for example the Home Assistant plugin with an AI task entity.",
+    "ai_radio_no_tts_engine": "AI Radio cannot start because no text-to-speech engine is available. Set up a plugin that provides text-to-speech, for example the Home Assistant plugin with a TTS entity.",
+    "ai_radio_dj_needs_playback_method": "The AI DJ can not talk over the intro of the next song with the current playback method of {0}. Pick \"Continuous stream\" as playback method in the settings of {0}.",
+    "ai_radio_dj_needs_leader_playback_method": "The AI DJ can not talk over the intro of the next song on {0} with the playback method of {1}, which leads it. Pick \"Continuous stream\" as playback method in the settings of {1}."
+  },
+  "manifest": {
+    "description": "Generate AI moderator sections for playlists and run dynamic radio-style queue generation. Open AI Radio from the main frontend navigation."
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "config_entries": {
+    "ugp_note": {
+      "label": "Please note that although the Universal Group allows you to group any player, it will not (and can not) enable audio sync between players of different ecosystems. It is advised to always use native player groups or sync groups when available for your player type(s) and use the Universal Group only to group players of different ecosystems/protocols."
+    },
+    "group_members": {
+      "label": "Group members",
+      "description": "Select all players you want to be part of this group"
+    },
+    "dynamic_members": {
+      "label": "Enable dynamic members",
+      "description": "Allow members to (temporary) join/leave the group dynamically."
+    }
+  },
+  "manifest": {
+    "description": "Create a group of speakers of different protocols or ecosystems that play the same audio, but not in sync. Each speaker plays it in its own playback quality."
+  },
+  "errors": {
+    "group_not_dynamic": "Group {0} does not allow dynamically adding or removing members.",
+    "cannot_add_group_to_itself": "Cannot add {0} to itself as a member.",
+    "cannot_remove_group_from_itself": "Cannot remove {0} from itself as a member.",
+    "no_member_can_play": "None of the members of {0} can play right now."
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "type": "music",
+  "domain": "yousee",
+  "name": "YouSee Musik",
+  "stage": "stable",
+  "description": "YouSee Musik, a Danish music streaming service.",
+  "codeowners": ["@math625f"],
+  "provides": ["artist", "album", "track", "playlist"],
+  "requirements": [],
+  "documentation": "https://music-assistant.io/music-providers/yousee-musik/",
+  "multi_instance": true
+}

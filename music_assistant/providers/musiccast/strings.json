@@ -1,0 +1,23 @@
+{
+  "config_entries": {
+    "auto_advance_on_idle": {
+      "label": "Auto-advance queue when the device stops at end of track",
+      "description": "Yamaha receivers sometimes drop the next track and stop. With this on, Music Assistant notices and starts the next track. Because of this, stopping playback in the last 4 seconds of a track also starts the next one."
+    },
+    "handle_source_allowed": {
+      "label": "Never switch the source of this zone",
+      "description": "A receiver plays from the network in only one zone at a time, so Music Assistant switches this zone to the source below when another zone needs the network, or when this zone leaves a group. Turn this on to never switch this zone, for example when that causes playback problems. The settings below are then ignored."
+    },
+    "main_switch_source": {
+      "label": "Source to switch to",
+      "description": "The input this zone switches to when it has to give up the network source. Only inputs that don't use the network are listed."
+    },
+    "turn_off_on_leave": {
+      "label": "Turn off this zone after switching its source",
+      "description": "Also turn this zone off when Music Assistant switches its source, for example when it leaves a group."
+    }
+  },
+  "manifest": {
+    "description": "Stream audio to Yamaha MusicCast speakers — supports multiroom playback."
+  }
+}

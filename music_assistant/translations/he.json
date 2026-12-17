@@ -1,0 +1,13 @@
+{
+  "common.config_categories.settings": "הגדרות",
+  "common.config_entries.password.label": "סיסמה",
+  "common.config_entries.protocol_enable.label": "אפשר",
+  "common.config_entries.username.label": "שם משתמש",
+  "core.webserver.config_entries.base_url.label": "כתובת האתר הבסיסית",
+  "provider.lastfm_scrobble.config_entries._provider.label": "ספק",
+  "provider.listenbrainz_scrobble.config_entries.api_base_url.label": "כתובת האתר הבסיסית",
+  "provider.opensubsonic.config_entries.baseURL.label": "כתובת האתר הבסיסית",
+  "provider.plex.config_entries.library_id.label": "ספריה",
+  "provider.yandex_music.config_entries.delete_wave_preset.action_label": "מחק",
+  "common.config_entries.content_type.options.music": "מוזיקה"
+}
