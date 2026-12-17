@@ -10,14 +10,17 @@ Every Sendspin stream is a session: one stream over HTTP that the player starts
 at an instant of its own clock, on silence. A player starts later than it is told, by
 an amount that differs from start to start: the bridge measures that from the first
 positions the player reports and corrects it in the silence, so the first audio is
-heard on the timeline. The sync loop holds it there from the positions the player
+heard on the timeline. A stream whose audio is already due at its start, such as a
+restart, gets that audio at once and has its start corrected in it. The sync loop holds
+it there from the positions the player
 reports, and once it has little left to correct the bridge keeps the stream seconds ahead
 of what the player plays, as far as Sendspin delivered its audio, so the player plays on
 through a stall of its network.
 
-The stream is FLAC or PCM, by the output codec setting of the player and what the player
-says it plays, in no more bits than the audio of its playback session has. A player whose
-FLAC stream fails before it played ``MIN_PLAYED_US`` is sent PCM from then on.
+The stream is FLAC or PCM, by the playback quality setting of the player and what the player
+says it plays, in no more bits than the audio of its playback session has, and mono for a
+player set to play one channel. A player whose FLAC stream fails before it played
+``MIN_PLAYED_US`` is sent PCM from then on.
 
 Audio flow:
 Sendspin PushStream -> BridgePlayerRole.on_audio_chunk -> session -> HTTP stream -> player
@@ -31,8 +34,9 @@ from collections import deque
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
+import numpy as np
 from aiohttp import web
 from aiosendspin.models.core import ClientHelloPayload
 from aiosendspin.models.core import DeviceInfo as SendspinDeviceInfo
@@ -46,7 +50,7 @@ from music_assistant_models.enums import ContentType, IdentifierType
 from music_assistant_models.errors import MusicAssistantError
 from music_assistant_models.media_items import AudioFormat
 
-from music_assistant.constants import CONF_OUTPUT_CODEC, CONF_SYNC_ADJUST, VERBOSE_LOG_LEVEL
+from music_assistant.constants import CONF_SYNC_ADJUST, VERBOSE_LOG_LEVEL
 from music_assistant.helpers.util import is_valid_mac_address
 from music_assistant.providers.sendspin.bridge_manager import SendspinBridgeManagerBase
 from music_assistant.providers.sendspin.bridge_role import (
@@ -56,7 +60,6 @@ from music_assistant.providers.sendspin.bridge_role import (
 )
 from music_assistant.providers.sendspin.helpers import (
     bridge_client_id_from_mac,
-    bridge_client_id_variants,
     holds_bridge_client,
 )
 
@@ -223,10 +226,6 @@ RECONNECT_REJOIN_WINDOW: float = 60.0
 # The cache category of what was learned about the start of a player, by protocol id.
 CACHE_CATEGORY_START_OFFSET = 2
 
-# Player state fields the bridge policy depends on: an AirPlay output that is switched on
-# denies the bridge, and the Sendspin output of another bridge does while it is there.
-_BRIDGE_POLICY_STATE_FIELDS: frozenset[str] = frozenset({"output_protocols"})
-
 
 def get_bridge_client_id(player: SqueezelitePlayer) -> str | None:
     """
@@ -267,9 +266,9 @@ class BridgeSession:
         self.sample_rate = audio_format.sample_rate
         self.frame_size = audio_format.channels * audio_format.bit_depth // 8
         # Sendspin delivers a 24-bit sample in 32 bits, the player takes it in 24
-        self._chunk_frame_size = (
-            audio_format.channels * 4 if audio_format.bit_depth == 24 else self.frame_size
-        )
+        self._sample_size = 4 if audio_format.bit_depth == 24 else audio_format.bit_depth // 8
+        # Sendspin delivers stereo, which a stream of one channel mixes down
+        self._chunk_frame_size = BRIDGE_CHANNELS * self._sample_size
         # Players take the PCM format from the content type, which goes in the stream
         # request too.
         self.mime_type = (
@@ -284,7 +283,7 @@ class BridgeSession:
         if audio_format.content_type == ContentType.FLAC:
             self.max_block = min(self.max_block, MAX_FLAC_BLOCKS * BLOCK_FRAMES)
             # the encoder takes the samples as Sendspin delivers them
-            self.frame_size = self._chunk_frame_size
+            self.frame_size = audio_format.channels * self._sample_size
             self.mime_type = "audio/flac"
             self._encoder = FlacEncoder(
                 audio_format.sample_rate, audio_format.bit_depth, audio_format.channels
@@ -404,7 +403,11 @@ class BridgeSession:
                 self._head_taken = first + count
         pcm = b"".join(parts)
         # only what goes to the player now: a late joiner is handed half a minute at once
-        return _pack_24_bit(pcm) if size != self.frame_size else pcm
+        if self.audio_format.channels == 1:
+            pcm = _mix_to_mono(pcm, self._sample_size)
+        if self.frame_size != self.audio_format.channels * self._sample_size:
+            pcm = _pack_24_bit(pcm)
+        return pcm
 
     def encode(self, pcm: bytes) -> bytes:
         """
@@ -556,6 +559,25 @@ class SendspinSqueezeliteBridge:
         return self._session is not None
 
     @property
+    def position_in_track(self) -> float | None:
+        """
+        Return the position in the track the player plays or holds for the bridge, in seconds.
+
+        It is the position Music Assistant shows for its player: the elapsed time of the
+        player counts from the start of a stream of the bridge, which starts mid-track and
+        plays on from track to track. None while the player has nothing of the bridge.
+        """
+        if (player := self.protocol.player) is None or (media := player.current_media) is None:
+            return None
+        if self._session is not None:
+            return media.corrected_elapsed_time
+        if self._holds_bridge_track():
+            # a stopped group stays where it stopped, and corrected_elapsed_time runs on
+            # whatever the playback state is
+            return media.elapsed_time
+        return None
+
+    @property
     def shared_group(self) -> SendspinGroup | None:
         """Return the Sendspin group the bridge shares with other clients or is to return to."""
         if self._rejoin_group is not None:
@@ -566,7 +588,7 @@ class SendspinSqueezeliteBridge:
 
     async def start(self) -> None:
         """Register the squeezelite player as an external Sendspin client."""
-        bridge_client_id = get_bridge_client_id(self.protocol)
+        bridge_client_id = self.provider.bridge_manager.bridge_client_id(self.protocol)
         if not bridge_client_id:
             self.logger.warning(
                 "Cannot create Sendspin bridge for %s: no valid MAC address",
@@ -596,8 +618,8 @@ class SendspinSqueezeliteBridge:
             player_support=ClientHelloPlayerSupport(
                 supported_formats=_supported_formats(self.protocol),
                 buffer_capacity=1_000,
-                # no mute: muting a slimproto player switches its output off, which
-                # stops its playback
+                # no mute: the bridge does not mute the player, it hands a group mute
+                # back (see _on_mute_change)
                 supported_commands=[PlayerCommand.VOLUME],
             ),
         )
@@ -658,6 +680,8 @@ class SendspinSqueezeliteBridge:
         self._cancel_rejoin()
         if (session := self._session) is not None:
             self._close_session(session, stop_player=True)
+        else:
+            self._clear_stopped_track()
         if self.protocol.sendspin_bridge is self:
             self.protocol.sendspin_bridge = None
         if self._unsub_client_events is not None:
@@ -831,11 +855,7 @@ class SendspinSqueezeliteBridge:
         Called for every new Sendspin stream this bridge is part of: playback that
         starts, seeks or resumes, new media, and the bridge joining a playing group.
         """
-        self.logger.debug(
-            "Sendspin stream start request for %s (reason=%s)",
-            self.protocol.display_name,
-            request.connection_reason,
-        )
+        self.logger.debug("Sendspin stream start request for %s", self.protocol.display_name)
         # Each Sendspin stream gets its own recovery budget: a failure on the previous
         # one says nothing about the player on this one.
         self._quick_failures = 0
@@ -850,6 +870,9 @@ class SendspinSqueezeliteBridge:
             # nothing about the player there. A return of the bridge itself is noted once
             # the client is in its group.
             self._rejoined = False
+            # Sendspin ends the stream of a client before it moves it: what is left on the
+            # player is of the group it was in
+            self._clear_stopped_track()
 
     def _on_role_stream_start(self) -> None:
         """Start a session for a stream that begins without a stream start request."""
@@ -893,7 +916,8 @@ class SendspinSqueezeliteBridge:
             # nothing is left playing, or a new stream took the bridge over already
             return
         self.logger.debug("Explicit stop for %s", self.protocol.display_name)
-        self._close_session(session, stop_player=True)
+        # the player keeps the stopped track: its play key does nothing on an empty playlist
+        self._close_session(session, stop_player=True, keep_media=True)
 
     def _on_volume_change(self, volume: int) -> None:
         """Forward a volume change to the squeezelite player."""
@@ -904,7 +928,7 @@ class SendspinSqueezeliteBridge:
         self.mass.create_task(self.protocol.volume_set(volume))
 
     def _on_mute_change(self, muted: bool) -> None:
-        """Handle a mute of the Sendspin group, which the player can not follow."""
+        """Handle a mute of the Sendspin group, which the bridge does not pass on to the player."""
         # The hello offers no mute, but a group mute reaches every player role. The
         # role took the mute already: hand it back, so it reports what is heard.
         if muted and self._bridge_role is not None:
@@ -925,7 +949,7 @@ class SendspinSqueezeliteBridge:
         """
         if (old := self._session) is not None:
             # no stop for the player: the stream request of the new session flushes it
-            self._close_session(old, replaced=True)
+            self._close_session(old, keep_media=True)
         if not self.protocol.available:
             self.logger.warning(
                 "Cannot start Sendspin stream for %s: player not available",
@@ -935,8 +959,8 @@ class SendspinSqueezeliteBridge:
         if self._clock.now_us() - self._clock_sampled_us > CLOCK_MAX_AGE_US:
             self._player_clock = PlayerClock()
         sync_adjust = self.protocol.config.get_value(CONF_SYNC_ADJUST, 0)
-        # A positive sync adjust plays earlier, as it does for the squeezelite protocol
-        # itself, where it is the time the player takes to make its audio heard.
+        # A positive sync adjust plays earlier: it is the time the player takes to make
+        # its audio heard.
         shift_us = -sync_adjust * 1000 if isinstance(sync_adjust, int) else 0
         if audio_format is None:
             audio_format = self._role_format()
@@ -957,26 +981,36 @@ class SendspinSqueezeliteBridge:
         ]
 
     def _close_session(
-        self, session: BridgeSession, *, stop_player: bool = False, replaced: bool = False
+        self, session: BridgeSession, *, stop_player: bool = False, keep_media: bool = False
     ) -> None:
         """
         End a session and let go of the player.
 
         :param session: The session to end.
         :param stop_player: Stop the player at once instead of leaving it to what follows.
-        :param replaced: Another session takes over: the player shows what plays on.
+        :param keep_media: Leave the track on the player: another session takes over, or
+            its group stopped.
         """
         session.close()
         if self._session is session:
             self._session = None
         self._pending_status.clear()
         if stop_player:
-            # never a power or mute command: those switch the output of the player off
+            # never a power or mute command: power switches the player off, mute plays on silently
             self.mass.create_task(self._client.stop())
-        if not replaced:
+        if not keep_media:
             # a stop keeps the media that played: the player would go on showing the
             # track of a group it left
             self.mass.create_task(self._client.clear_media())
+
+    def _clear_stopped_track(self) -> None:
+        """Clear the track a stop of its group left on the player."""
+        if self._holds_bridge_track():
+            self.mass.create_task(self._client.clear_media())
+
+    def _holds_bridge_track(self) -> bool:
+        """Return whether the track on the player is that of a stream of the bridge."""
+        return (media := self._client.current_media) is not None and BRIDGE_STREAM_PATH in media.url
 
     def _bit_depth_limit(self) -> int | None:
         """
@@ -984,10 +1018,10 @@ class SendspinSqueezeliteBridge:
 
         That is what a lossless output of its playback session has: the bits of its first
         item, and for a track all of them once volume normalization or DSP works on it. A
-        player that is set to a lossy output codec gets PCM in its place, in 16 bits
+        player whose playback quality is a lossy codec gets PCM in its place, in 16 bits
         whatever plays.
         """
-        if self.protocol.config.get_value(CONF_OUTPUT_CODEC, "flac") in ("mp3", "aac"):
+        if not self.protocol.output_codec.is_lossless():
             return 16
         if not (client_id := self._bridge_client_id):
             return None
@@ -998,23 +1032,27 @@ class SendspinSqueezeliteBridge:
         """
         Return the format of a new stream.
 
-        That is the PCM format the role of the bridge asks Sendspin for, sent as FLAC to a
-        player that is set to it and says that it plays it, unless a FLAC stream failed
-        on it before it played ``MIN_PLAYED_US``.
+        That is the PCM format the role of the bridge asks Sendspin for, in one channel for
+        a player whose output channels are not stereo, sent as FLAC to a player that is set
+        to it and says that it plays it, unless a FLAC stream failed on it before it played
+        ``MIN_PLAYED_US``.
         """
         requirements = self._bridge_role.preferred_format if self._bridge_role else None
         sample_rate = requirements.sample_rate if requirements else BRIDGE_SAMPLE_RATE
         bit_depth = requirements.bit_depth if requirements else BRIDGE_BIT_DEPTH
         flac = (
-            self.protocol.config.get_value(CONF_OUTPUT_CODEC, "flac") == "flac"
+            self.protocol.output_codec == ContentType.FLAC
             and "flc" in self._client.supported_codecs
             and not self._flac_failed
+        )
+        output_channels = self.mass.streams.audio.get_output_channels(
+            self.protocol, self.protocol.protocol_id
         )
         return AudioFormat(
             content_type=ContentType.FLAC if flac else ContentType.from_bit_depth(bit_depth),
             sample_rate=sample_rate,
             bit_depth=bit_depth,
-            channels=BRIDGE_CHANNELS,
+            channels=BRIDGE_CHANNELS if output_channels == "stereo" else 1,
         )
 
     async def _start_session(self, session: BridgeSession) -> None:
@@ -1024,7 +1062,7 @@ class SendspinSqueezeliteBridge:
             async with asyncio.timeout(CLOCK_TIMEOUT_SECONDS):
                 await session.clock_mapped.wait()
         try:
-            await self.protocol.release_native_playback()
+            self.protocol.release_native_playback()
             url = (
                 f"{self.mass.streams.base_url}{BRIDGE_STREAM_PATH}"
                 f"?player_id={self.protocol.protocol_id}&sid={session.session_id}"
@@ -1054,7 +1092,7 @@ class SendspinSqueezeliteBridge:
             session.started = True
         except TimeoutError:
             self._recover(session, "it did not get ready to play")
-        except Exception as err:
+        except Exception as err:  # noqa: BLE001 - any failure recovers the player
             self.logger.warning(
                 "Failed to start the Sendspin stream on %s: %s", self.protocol.display_name, err
             )
@@ -1074,8 +1112,10 @@ class SendspinSqueezeliteBridge:
                 "title": media.title,
                 "album": media.album,
                 "artist": media.artist,
-                "image_url": media.image_url,
-                "duration": media.duration,
+                # the same conversion as for a stream of the protocol itself: an https cover is
+                # never fetched by a SqueezePlay, so it goes through this server's image proxy
+                "image_url": self.protocol.player_artwork_url(media.image_url),
+                "duration": None if media.duration is None else round(media.duration),
             },
         )
         if (session := self._session) is not None:
@@ -1102,11 +1142,14 @@ class SendspinSqueezeliteBridge:
         session.start_us = start_us
         # the player starts a little later than it is told to, which was learned before
         session.command_us = start_us - offset_us
+        # audio that is due by the start leaves no silence to correct the start in: it
+        # goes out from the first write, and the start is corrected in it
+        session.aligning = session.first_audible_us > start_us
         session.loop = SyncLoop(
             session.sample_rate,
             session.frame_size,
             start_us,
-            start_jump_ms=ALIGN_JUMP_MS,
+            start_jump_ms=ALIGN_JUMP_MS if session.aligning else START_JUMP_MS,
             told_us=session.command_us,
         )
         # the preroll went out before the timeline was known: it holds frame 0 and on
@@ -1269,9 +1312,6 @@ class SendspinSqueezeliteBridge:
         sent_us = loop.frames_consumed * 1_000_000 // session.sample_rate
         left_out_ms = max(0, session.start_us + sent_us - session.first_audible_us) / 1000
         if (start_error_ms := loop.start_error_ms) is None:
-            # whatever it reports from here on is measured, so a start that is far off
-            # still restarts the stream
-            loop.lift_start_bound()
             self.logger.debug(
                 "%s did not show where it plays in time: its audio goes out with its start "
                 "not corrected, %.0f ms of it left out",
@@ -1346,10 +1386,25 @@ class SendspinSqueezeliteBridge:
             self._rejoined = False
         if (server_us := self._player_clock.to_server_us(status.jiffies)) is None:
             return
+        if (
+            loop.start_error_ms is None
+            and self._clock.now_us() - session.start_us > ALIGN_TIMEOUT_US
+        ):
+            # a start that is not measured in time: whatever it reports from here on is
+            # measured, so a start that is far off still restarts the stream
+            loop.lift_start_bound()
         start_reports = loop.start_reports
+        measured_ms = loop.start_error_ms
         report_ms = loop.on_report(
             server_us, status.elapsed_milliseconds, self._player_clock.generation
         )
+        if measured_ms is not None and loop.start_error_ms != measured_ms:
+            self.logger.debug(
+                "%s moved its start from %+.1f ms to %+.1f ms off its timeline: corrected in place",
+                self.protocol.display_name,
+                measured_ms,
+                loop.start_error_ms,
+            )
         if session.aligning and server_us >= session.command_us:
             since_start_ms = (server_us - session.start_us) / 1000
             self.logger.log(
@@ -1386,10 +1441,13 @@ class SendspinSqueezeliteBridge:
                 return
         if session.start_error_taken or (start_error_ms := loop.start_error_ms) is None:
             return
-        session.start_error_taken = True
         if abs(start_error_ms) > MAX_START_JUMP_MS:
             self._recover(session, f"it started {start_error_ms:.0f} ms off its timeline")
             return
+        # a start that may still step is not learned from yet
+        if not loop.start_final:
+            return
+        session.start_error_taken = True
         offset_us = self.provider.bridge_manager.learn_start_offset(
             self.protocol.protocol_id, start_error_ms
         )
@@ -1504,7 +1562,7 @@ class SendspinSqueezeliteBridge:
         rejoined = self._rejoined
         try:
             previous_group_id = await client.quiesce_to_solo_stopped()
-        except Exception as err:
+        except Exception as err:  # noqa: BLE001 - library code, the player stays registered
             self.logger.warning(
                 "Could not take %s out of its Sendspin session: %s",
                 self.protocol.display_name,
@@ -1568,7 +1626,7 @@ class SendspinSqueezeliteBridge:
                     return
                 try:
                     await group.add_client(client)
-                except Exception as err:
+                except Exception as err:  # noqa: BLE001 - a failed re-join attempt is retried
                     self.logger.warning(
                         "Could not re-join %s to its Sendspin group (attempt %d/%d): %s",
                         name,
@@ -1606,6 +1664,8 @@ class SendspinSqueezeliteBridge:
 class SendspinBridgeManager(SendspinBridgeManagerBase[SendspinSqueezeliteBridge]):
     """Manages the Sendspin bridges of all squeezelite players."""
 
+    bridge_priority: ClassVar[int] = 10
+
     def __init__(self, provider: SqueezelitePlayerProvider) -> None:
         """
         Initialize the bridge manager.
@@ -1618,9 +1678,6 @@ class SendspinBridgeManager(SendspinBridgeManagerBase[SendspinSqueezeliteBridge]
         # protocol id -> the group the bridge of a disconnected player was in, and until
         # when (loop time) the bridge of its next connection returns to it
         self._groups_to_return_to: dict[str, tuple[SendspinGroup, float]] = {}
-        self._unsubs.append(
-            self.mass.players.subscribe_player_state_update(self._on_player_state_updated)
-        )
 
     async def setup_bridge(self, protocol: PlayerProtocol) -> None:
         """
@@ -1698,6 +1755,10 @@ class SendspinBridgeManager(SendspinBridgeManagerBase[SendspinSqueezeliteBridge]
             return bridge.stop_streaming()
         return False
 
+    def has_stream(self) -> bool:
+        """Return whether any bridge has a stream on its player."""
+        return any(bridge.owns_stream for bridge in self._bridges.values())
+
     def get_start_offset_us(self, protocol_id: str) -> int:
         """
         Return how much later than told a player starts its stream, in microseconds.
@@ -1733,12 +1794,9 @@ class SendspinBridgeManager(SendspinBridgeManagerBase[SendspinSqueezeliteBridge]
             )
         return offset_us
 
-    def is_bridgeable(self, protocol: PlayerProtocol) -> bool:
+    def qualifies(self, protocol: PlayerProtocol) -> bool:
         """
         Return whether a squeezelite player qualifies for a Sendspin bridge.
-
-        A bridge another provider registered for the device does not count, so the answer
-        tells another provider whether this bridge takes precedence over its own.
 
         :param protocol: The squeezelite protocol to evaluate.
         """
@@ -1750,12 +1808,7 @@ class SendspinBridgeManager(SendspinBridgeManagerBase[SendspinSqueezeliteBridge]
         if squeezelite_player.client.device_type not in SQUEEZEBOX2_PLAYER_TYPES:
             return False
         # a bridge tool plays to a device of another protocol, which is bridged over that
-        if is_bridge_tool(squeezelite_player.client.device_model):
-            return False
-        # a device with AirPlay gets its Sendspin support over AirPlay, while the user has
-        # that switched on
-        player = protocol.player
-        return not (player and self._has_switched_on_output(player, "airplay"))
+        return not is_bridge_tool(squeezelite_player.client.device_model)
 
     async def _restore_start_offset(self, protocol_id: str) -> None:
         """
@@ -1773,8 +1826,8 @@ class SendspinBridgeManager(SendspinBridgeManagerBase[SendspinSqueezeliteBridge]
         if isinstance(offset_us, int):
             self._start_offsets_us.setdefault(protocol_id, offset_us)
 
-    def _bridge_client_id(self, protocol: PlayerProtocol) -> str | None:
-        """Return the Sendspin client_id used to bridge a squeezelite player."""
+    def _own_client_id(self, protocol: PlayerProtocol) -> str | None:
+        """Return the Sendspin client_id a bridge gives the device of a squeezelite player."""
         return get_bridge_client_id(cast("SqueezelitePlayer", protocol))
 
     def _create_bridge(self, protocol: PlayerProtocol) -> SendspinSqueezeliteBridge:
@@ -1787,30 +1840,6 @@ class SendspinBridgeManager(SendspinBridgeManagerBase[SendspinSqueezeliteBridge]
             sendspin_server,
         )
 
-    def _should_have_bridge(self, protocol: PlayerProtocol) -> bool:
-        """Return whether a squeezelite player should have a Sendspin bridge."""
-        bridge_client_id = self._bridge_client_id(protocol)
-        if bridge_client_id is None or not self.is_bridgeable(protocol):
-            return False
-        # Same deny before the AirPlay protocol joined the player: another bridge
-        # already registered a client for this device. A Cast bridge steps back for
-        # this one and its Sendspin output leaves the player, which evaluates it again.
-        return not self._has_foreign_bridge_client(protocol.protocol_id, bridge_client_id)
-
-    def _has_foreign_bridge_client(self, protocol_id: str, bridge_client_id: str) -> bool:
-        """
-        Return whether another bridge registered a Sendspin client for this device.
-
-        :param protocol_id: The id of the squeezelite protocol being evaluated.
-        :param bridge_client_id: The Sendspin client_id its bridge would use.
-        """
-        if protocol_id in self._bridges or not (sendspin_server := self.sendspin_server):
-            return False
-        return any(
-            sendspin_server.is_external_player(client_id)
-            for client_id in bridge_client_id_variants(bridge_client_id)
-        )
-
     def _on_player_state_updated(
         self, updated_player: Player, changed_values: dict[str, tuple[Any, Any]]
     ) -> None:
@@ -1819,11 +1848,7 @@ class SendspinBridgeManager(SendspinBridgeManagerBase[SendspinSqueezeliteBridge]
             for protocol_id in updated_player.attached_protocols:
                 if bridge := self._bridges.get(protocol_id):
                     bridge.update_name()
-        if not changed_values.keys() & _BRIDGE_POLICY_STATE_FIELDS:
-            return
-        for protocol in list(updated_player.attached_protocols.values()):
-            if protocol.provider is self.provider:
-                self.mass.create_task(self.evaluate_bridge(protocol))
+        super()._on_player_state_updated(updated_player, changed_values)
 
 
 def _supported_formats(protocol: SqueezelitePlayer) -> list[SupportedAudioFormat]:
@@ -1847,6 +1872,19 @@ def _supported_formats(protocol: SqueezelitePlayer) -> list[SupportedAudioFormat
             formats, key=lambda fmt: (fmt[0] != BRIDGE_SAMPLE_RATE, fmt[0], -fmt[1])
         )
     ]
+
+
+def _mix_to_mono(pcm: bytes, sample_size: int) -> bytes:
+    """
+    Return stereo PCM mixed down to one channel: the average of its two.
+
+    :param pcm: The samples of both channels in turn, little endian.
+    :param sample_size: The bytes of a sample: 2, or 4 for a 24-bit one.
+    """
+    sample_type = np.dtype(f"<i{sample_size}")
+    stereo = np.frombuffer(pcm, sample_type).reshape(-1, 2).astype(np.int64)
+    mono = (stereo[:, 0] + stereo[:, 1]) >> 1
+    return mono.astype(sample_type).tobytes()
 
 
 def _pack_24_bit(pcm: bytes) -> bytes:
