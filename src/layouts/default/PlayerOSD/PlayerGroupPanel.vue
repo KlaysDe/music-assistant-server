@@ -1,0 +1,110 @@
+<template>
+  <PanelDragHandle @dismiss="emit('dismiss')" />
+  <div
+    data-panel-drag-region
+    class="flex items-center justify-between gap-3 border-b px-4 pt-1 pb-3"
+  >
+    <div class="flex min-w-0 items-center gap-3">
+      <div class="min-w-0 ml-1">
+        <h2 class="text-base font-semibold">
+          {{ $t("settings.group_members") }}
+        </h2>
+        <PlayerName :player="player" class="text-muted-foreground text-xs" />
+      </div>
+    </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger as-child>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          :class="{ 'text-primary': filter !== 'all' }"
+          :aria-label="$t('settings.player_type_label')"
+        >
+          <EllipsisVertical class="size-5" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" class="z-[100001]">
+        <DropdownMenuLabel>
+          {{ $t("settings.player_type_label") }}
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuRadioGroup
+          :model-value="filter"
+          @update:model-value="setFilter"
+        >
+          <DropdownMenuRadioItem value="all">
+            {{ $t("genre_content_type.all") }}
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem
+            v-for="section in filterOptions"
+            :key="section.key"
+            :value="section.key"
+          >
+            {{ $t(section.label) }}
+          </DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  </div>
+
+  <div class="player-group-list min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+    <PlayerGroupMembers
+      :key="player.player_id"
+      :player="player"
+      :members="members"
+      :filter="filter"
+      :group-heading="$t('players_in_group')"
+      :show-separator="false"
+    />
+  </div>
+</template>
+
+<script setup lang="ts">
+import PanelDragHandle from "@/components/PanelDragHandle.vue";
+import PlayerGroupMembers from "@/components/PlayerGroupMembers.vue";
+import PlayerName from "@/components/PlayerName.vue";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  isPlayerGroupFilter,
+  type PlayerGroupFilter,
+} from "@/helpers/player_group";
+import type { PlayerSectionKind } from "@/helpers/player_sections";
+import type { Player } from "@/plugins/api/interfaces";
+import { EllipsisVertical } from "@lucide/vue";
+
+defineProps<{
+  player: Player;
+  members: Player[];
+  filter: PlayerGroupFilter;
+  // the kinds of players the list can be narrowed down to, in display order
+  filterOptions: readonly PlayerSectionKind[];
+}>();
+
+const emit = defineEmits<{
+  dismiss: [];
+  "update:filter": [filter: PlayerGroupFilter];
+}>();
+
+function setFilter(value: unknown) {
+  if (isPlayerGroupFilter(value)) emit("update:filter", value);
+}
+</script>
+
+<style scoped>
+.player-group-list {
+  scrollbar-width: thin;
+}
+
+.player-group-list::-webkit-scrollbar {
+  width: 6px;
+}
+</style>
